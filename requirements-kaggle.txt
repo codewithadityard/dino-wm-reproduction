@@ -1,0 +1,4 @@
+# The runner's parent process (scripts/p2_*.py) needs only the standard library and PyYAML.
+# DINO-WM itself runs in its own Python 3.9 venv, pinned from the official environment.yaml
+# (scripts/p2_env.py; list in results/p2_requirements.txt).
+pyyaml

@@ -1,0 +1,68 @@
+# dino-wm-reproduction
+
+**Reproduction of evaluation and planning with the official checkpoint; training not reproduced.**
+
+Done on a fixed budget: free Kaggle T4 GPUs and a laptop for code only. It was Project 2 of a one-week study; Project 1 and its extension are in [vla-two-embodiments](https://github.com/codewithadityard/vla-two-embodiments); this repo is a plain copy of its Project 2 files at commit `9bba548`.
+
+Every number below is copied by a script (`scripts/make_readme.py`) from the result files that the Kaggle runs wrote. Every deviation from the paper or the official code is logged in [docs/deviations.md](docs/deviations.md), and every GPU minute is in [docs/gpu_ledger.md](docs/gpu_ledger.md).
+
+## Results
+
+<!-- BEGIN p2 -->
+**MPC-CEM: 46/50 (92%, CI 81.2–96.8) after 4 MPC iterations, stopped by our time limit; the paper reports 0.96; the intervals are consistent.**
+
+| Planner | Successes | Rate (%) | Wilson 95 % CI (%) | Paper | Stopped |
+|---|---|---|---|---|---|
+| MPC-CEM (plan_wall.yaml) | 46/50 | 92.0 | 81.2–96.8 | 0.96 (Table 1) | after 4 MPC iterations (our 300-min limit; ~75 min per iteration on a T4) |
+| Plain CEM, open loop (conf/planner/cem.yaml) | 14/50 | 28.0 | 17.5–41.7 | 0.74 (Table 8) | after the 30 CEM optimisation steps (finished; 190.8 min) |
+
+- Cumulative successes after MPC iterations 1–4: 27, 44, 46, 46 of 50. The paper's 0.96 lies inside our CI.
+- The paper does not state its iteration limit (checked in `results/p2_r3.md`), so "after 4 iterations" is our stopping point, not the paper's.
+- **Plain CEM does not reproduce (28% vs 0.74). The cause is not known.** Hypotheses from `results/p2_cem_investigation.md`, in its order; none is confirmed:
+  1. Goal reachability: `random_state` goals may not be reachable in the 25 env steps an open-loop plan executes. In our MPC-CEM run, 27 of 50 pairs reached the goal within the first 25 steps. The paper does not state its goal source or horizon.
+  2. More CEM optimisation steps lowered real success (0.58 at step 9, 0.28 at step 30). Measured, but even 0.58 is below 0.74, so it cannot explain the gap alone.
+  3. The released checkpoint is from epoch 65, not 100. MPC's replanning can compensate for a weaker model; single-shot CEM cannot.
+  4. Table 8's sample count and top-K are not stated; we ran the repo's 300 and 30.
+  5. Success may be counted at any step in the paper, but only at the final step in the code.
+- Plain CEM: 14/50 (28%, CI 17.5–41.7); the paper's 0.74 is outside our CI. CPU-only comparison of paper, repo and our run: `results/p2_cem_investigation.md`. Run `vla-p2-r3cem` (commit `d158e21`, fixed settings: cem.yaml merged as the official sweep does; `results/p2_r3_cem.md`). The official `final_eval/success_rate` is 0.28.
+- The official code also evaluates after every CEM step (`eval_every: 1`). The rate was 0.0, 0.02, 0.24, 0.48, 0.46, 0.44, 0.48, 0.52, 0.58, 0.54 over steps 1–10, identical to MPC-CEM's first iteration (same pairs, same optimisation). It peaked at 0.58 (step 9) and fell to 0.28 by step 30: more optimisation steps lowered the real success rate. We report the final step, per the protocol, and do not pick a step by its result.
+<!-- END p2 -->
+
+Open-loop prediction error vs. horizon of the official checkpoint (1–9 model steps, 192 held-out trajectories, with a "nothing moves" baseline): [results/p2_r4.md](results/p2_r4.md).
+
+## Setup
+
+- Code and checkpoint: the official [DINO-WM](https://github.com/gaoyuezhou/dino_wm) repo (pinned commit) and its released Wall checkpoint (epoch 65).
+- Setup: run in the repo's own Python 3.9 / torch 2.3 environment.
+- What was compared: MPC-CEM (paper Table 1) and plain open-loop CEM (paper Table 8), each on the same 50 start/goal pairs with seed 99.
+- Success rule: the final position is within 4.5 of the goal, computed from simulator states.
+- The image decoder is not loaded. It only draws comparison plots and does not fit a 16 GB T4.
+
+## Why our own training was dropped
+
+Our own training was dropped: one epoch takes about 2.5 h on a T4, and the official validation loop runs out of memory at batch 128 ([results/p2_r2.md](results/p2_r2.md)).
+
+## Limitations
+
+- Our own training was not reproduced, the decoder plots are missing, MPC-CEM was stopped by our time limit after 4 MPC iterations, plain CEM did not reproduce the paper's 0.74, and 50 start/goal pairs give wide CIs.
+
+## Reproduce
+
+All runs go through `notebooks/runner.ipynb` on Kaggle: it clones this repo at a commit, installs `requirements-kaggle.txt`, runs one script and prints a summary. `scripts/kaggle_run.py` pushes and reads these runs with the Kaggle CLI.
+
+| Step | Command (on Kaggle) |
+|---|---|
+| Environment, data and checkpoint checks (R0) | `python -m scripts.p2_setup` |
+| Probes (R1) | `python -m scripts.p2_run r1` |
+| Training attempt (R2) | `python -m scripts.p2_run r2` |
+| Planning: MPC-CEM and plain CEM (R3) | `python -m scripts.p2_run r3` |
+| Prediction error vs. horizon (R4) | `python -m scripts.p2_run r4` |
+
+On the laptop, `python -m scripts.make_readme` fills this README's generated block.
+
+## Links
+
+- Paper: DINO-WM, [arXiv 2411.04983](https://arxiv.org/abs/2411.04983).
+- Official code: [gaoyuezhou/dino_wm](https://github.com/gaoyuezhou/dino_wm).
+- Spec: [docs/p2_spec.md](docs/p2_spec.md).
+- Companion repo (Project 1 and its extension): [vla-two-embodiments](https://github.com/codewithadityard/vla-two-embodiments).

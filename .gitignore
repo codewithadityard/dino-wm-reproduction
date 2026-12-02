@@ -1,0 +1,11 @@
+data/
+checkpoints/
+outputs/
+mlruns/
+results/*.png
+__pycache__/
+.pytest_cache/
+kaggle.json
+access_token
+.kaggle/
+!results/flow_toy.png
