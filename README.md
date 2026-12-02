@@ -30,6 +30,13 @@ Every number below is copied by a script (`scripts/make_readme.py`) from the res
 
 Open-loop prediction error vs. horizon of the official checkpoint (1–9 model steps, 192 held-out trajectories, with a "nothing moves" baseline): [results/p2_r4.md](results/p2_r4.md).
 
+**Why `results/p2_r3_v1.md` shows "Success rate: 0.94" while we report 0.92 after 4 MPC iterations.** Checked in the official code at the pinned commit:
+- `Success rate:` is printed by `planning/evaluator.py` (line 166) on every `eval_actions` call.
+- The MPC loop calls it once per MPC iteration (`planning/mpc.py`, lines 97–120). Only that call feeds the cumulative `is_success`, is followed by a `self.is_success:` line in the log, and is logged as `mpc/success_rate` (0.92 at step 4 in that file's `logs.json` entry).
+- The CEM sub-planner calls it too, after every optimisation step (`planning/cem.py`, lines 123–129; `eval_every: 1`). It scores the current candidate plan on its own, not the cumulative MPC result.
+
+The two 0.94 lines are the last lines of the log. They come after the step-4 entry, and neither is followed by `self.is_success:`, so they are CEM-step evaluations inside the 5th MPC iteration, which our 300-min limit cut off before it finished. They are not an MPC result, and 0.92 (46/50) after 4 iterations is the reported number.
+
 ## Setup
 
 - Code and checkpoint: the official [DINO-WM](https://github.com/gaoyuezhou/dino_wm) repo (pinned commit) and its released Wall checkpoint (epoch 65).
@@ -41,6 +48,11 @@ Open-loop prediction error vs. horizon of the official checkpoint (1–9 model s
 ## Why our own training was dropped
 
 Our own training was dropped: one epoch takes about 2.5 h on a T4, and the official validation loop runs out of memory at batch 128 ([results/p2_r2.md](results/p2_r2.md)).
+
+The 2.5 h is an estimate, not a measured epoch, because validation crashed after its first iteration:
+- Training part, measured: 116.8 min for the epoch's 554 steps (12.65 s/step), run `vla-p2-r2` v2 in [docs/gpu_ledger.md](docs/gpu_ledger.md).
+- Validation, extrapolated: the log in [results/p2_r2.md](results/p2_r2.md) shows the validation bar at 1 of 62 iterations with 29.71 s/it, and still at 1 of 62 with 37.88 s/it just before the crash. At those rates, 62 iterations take 62 × 29.71–37.88 s ≈ 31–39 min.
+- Together about 148–156 min, i.e. about 2.5 h.
 
 ## Limitations
 
