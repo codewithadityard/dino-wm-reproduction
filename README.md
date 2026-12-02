@@ -1,8 +1,17 @@
-# dino-wm-reproduction
+# Reproducing DINO-WM planning on the Wall environment
 
-**Reproduction of evaluation and planning with the official checkpoint; training not reproduced.**
+DINO-WM (ICML 2025) plans with a world model built on frozen DINOv2 features; I re-ran its planning evaluation with the official code and checkpoint on free Kaggle T4 GPUs.
 
-Done on a fixed budget: free Kaggle T4 GPUs and a laptop for code only. It was Project 2 of a one-week study; Project 1 and its extension are in [vla-two-embodiments](https://github.com/codewithadityard/vla-two-embodiments); this repo is a plain copy of its Project 2 files at commit `9bba548`.
+## Results at a glance
+
+<!-- BEGIN glance -->
+- **MPC-CEM:** 46/50 = 92% (CI 81.2–96.8) vs. paper 0.96: consistent; stopped after 4 MPC iterations by our time limit.
+- **Plain CEM:** 14/50 = 28% (CI 17.5–41.7) vs. paper 0.74: not reproduced; investigated in [results/p2_cem_investigation.md](results/p2_cem_investigation.md).
+- **CEM success vs. optimisation steps:** peaked at 0.58 (step 9) and fell to 0.28 (step 30). Observed: more optimisation lowered real success. One possible reading, a hypothesis we did not test: the planner exploits errors of the world model.
+- **Prediction error** (visual-feature MSE, [results/p2_r4.md](results/p2_r4.md)): 0.01547 at 1 model step and 0.05953 at 9 (45 simulator steps), vs. 0.3466 and 0.623 for a "nothing moves" baseline (about 22x lower at 1 step and 10x lower at 9 steps than the baseline).
+<!-- END glance -->
+
+**Scope:** evaluation and planning reproduced with the official checkpoint; training not reproduced (one epoch ≈ 2.5 h on a T4, an estimate: [why our own training was dropped](#why-our-own-training-was-dropped)).
 
 Every number below is copied by a script (`scripts/make_readme.py`) from the result files that the Kaggle runs wrote. Every deviation from the paper or the official code is logged in [docs/deviations.md](docs/deviations.md), and every GPU minute is in [docs/gpu_ledger.md](docs/gpu_ledger.md).
 
@@ -29,13 +38,6 @@ Every number below is copied by a script (`scripts/make_readme.py`) from the res
 <!-- END p2 -->
 
 Open-loop prediction error vs. horizon of the official checkpoint (1–9 model steps, 192 held-out trajectories, with a "nothing moves" baseline): [results/p2_r4.md](results/p2_r4.md).
-
-**Why `results/p2_r3_v1.md` shows "Success rate: 0.94" while we report 0.92 after 4 MPC iterations.** Checked in the official code at the pinned commit:
-- `Success rate:` is printed by `planning/evaluator.py` (line 166) on every `eval_actions` call.
-- The MPC loop calls it once per MPC iteration (`planning/mpc.py`, lines 97–120). Only that call feeds the cumulative `is_success`, is followed by a `self.is_success:` line in the log, and is logged as `mpc/success_rate` (0.92 at step 4 in that file's `logs.json` entry).
-- The CEM sub-planner calls it too, after every optimisation step (`planning/cem.py`, lines 123–129; `eval_every: 1`). It scores the current candidate plan on its own, not the cumulative MPC result.
-
-The two 0.94 lines are the last lines of the log. They come after the step-4 entry, and neither is followed by `self.is_success:`, so they are CEM-step evaluations inside the 5th MPC iteration, which our 300-min limit cut off before it finished. They are not an MPC result, and 0.92 (46/50) after 4 iterations is the reported number.
 
 ## Setup
 
@@ -72,9 +74,20 @@ All runs go through `notebooks/runner.ipynb` on Kaggle: it clones this repo at a
 
 On the laptop, `python -m scripts.make_readme` fills this README's generated block.
 
+## Notes
+
+**Why `results/p2_r3_v1.md` shows "Success rate: 0.94" while we report 0.92 after 4 MPC iterations.** Checked in the official code at the pinned commit:
+- `Success rate:` is printed by `planning/evaluator.py` (line 166) on every `eval_actions` call.
+- The MPC loop calls it once per MPC iteration (`planning/mpc.py`, lines 97–120). Only that call feeds the cumulative `is_success`, is followed by a `self.is_success:` line in the log, and is logged as `mpc/success_rate` (0.92 at step 4 in that file's `logs.json` entry).
+- The CEM sub-planner calls it too, after every optimisation step (`planning/cem.py`, lines 123–129; `eval_every: 1`). It scores the current candidate plan on its own, not the cumulative MPC result.
+
+The two 0.94 lines are the last lines of the log. They come after the step-4 entry, and neither is followed by `self.is_success:`, so they are CEM-step evaluations inside the 5th MPC iteration, which our 300-min limit cut off before it finished. They are not an MPC result, and 0.92 (46/50) after 4 iterations is the reported number.
+
 ## Links
 
 - Paper: DINO-WM, [arXiv 2411.04983](https://arxiv.org/abs/2411.04983).
+- Published at ICML 2025 (PMLR vol. 267): https://proceedings.mlr.press/v267/zhou25t.html
 - Official code: [gaoyuezhou/dino_wm](https://github.com/gaoyuezhou/dino_wm).
 - Spec: [docs/p2_spec.md](docs/p2_spec.md).
 - Companion repo (Project 1 and its extension): [vla-two-embodiments](https://github.com/codewithadityard/vla-two-embodiments).
+- Provenance: this repo is a plain copy of the Project 2 files of [vla-two-embodiments](https://github.com/codewithadityard/vla-two-embodiments) at commit `9bba548` (Project 2 of a one-week study).

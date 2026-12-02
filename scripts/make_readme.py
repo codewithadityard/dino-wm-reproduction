@@ -9,6 +9,8 @@ from pathlib import Path
 
 README = Path("README.md")
 P2 = Path("results/p2_r3.md")
+R4 = Path("results/p2_r4.md")
+INVESTIGATION = Path("results/p2_cem_investigation.md")
 
 
 def section(text, title):
@@ -23,13 +25,54 @@ def p2_block():
     return section(P2.read_text(), "Results")
 
 
+def planner_row(results, planner):
+    """-> (successes, n, rate %, CI low %, CI high %, paper rate) from a row of the Results table in p2_r3.md."""
+    m = re.search(rf"^\| {re.escape(planner)}[^|]*\| (\d+)/(\d+) \| ([\d.]+) \| ([\d.]+)–([\d.]+) \| ([\d.]+) \(Table",
+                  results, re.M)
+    k, n, rate, lo, hi, paper = m.groups()
+    return int(k), int(n), float(rate), float(lo), float(hi), float(paper)
+
+
+def planner_text(p):
+    """-> (text, whether the paper's rate lies inside our Wilson CI)."""
+    k, n, rate, lo, hi, paper = p
+    return f"{k}/{n} = {rate:g}% (CI {lo:g}–{hi:g}) vs. paper {paper:g}", lo <= 100 * paper <= hi
+
+
+def glance():
+    """Bullets for the top of the README, each number read from a results file."""
+    results = section(P2.read_text(), "Results")
+    mpc, mpc_in = planner_text(planner_row(results, "MPC-CEM"))
+    cem, cem_in = planner_text(planner_row(results, "Plain CEM"))
+    iters = re.search(r"after (\d+) MPC iterations", results).group(1)
+    peak, peak_step, last, last_step = re.search(r"\(([\d.]+) at step (\d+), ([\d.]+) at step (\d+)\)", results).groups()
+    rows = re.findall(r"^\| (\d+) \| (\d+) \| ([\d.]+) ± [\d.]+ \| ([\d.]+) ± [\d.]+ \|",
+                      section(R4.read_text(), "Results"), re.M)
+    (h1, _, m1, b1), (h9, s9, m9, b9) = rows[0], rows[-1]
+    return "\n".join([
+        f"- **MPC-CEM:** {mpc}: {'consistent' if mpc_in else 'not consistent'}; stopped after {iters} MPC "
+        "iterations by our time limit.",
+        f"- **Plain CEM:** {cem}: {'consistent' if cem_in else 'not reproduced'}; investigated in "
+        f"[{INVESTIGATION}]({INVESTIGATION}).",
+        f"- **CEM success vs. optimisation steps:** peaked at {peak} (step {peak_step}) and fell to {last} "
+        f"(step {last_step}). Observed: more optimisation lowered real success. One possible reading, a hypothesis "
+        "we did not test: the planner exploits errors of the world model.",
+        f"- **Prediction error** (visual-feature MSE, [{R4}]({R4})): {m1} at {h1} model step and {m9} at {h9} "
+        f"({s9} simulator steps), vs. {b1} and {b9} for a \"nothing moves\" baseline (about "
+        f"{float(b1) / float(m1):.0f}x lower at {h1} step and {float(b9) / float(m9):.0f}x lower at {h9} steps "
+        "than the baseline).",
+    ])
+
+
 def main():
     text = README.read_text()
-    pat = re.compile(r"(<!-- BEGIN p2 -->\n).*?(<!-- END p2 -->)", re.S)
-    if not pat.search(text):
-        raise ValueError("block p2 missing in README.md")
-    README.write_text(pat.sub(lambda m: m.group(1) + p2_block() + "\n" + m.group(2), text))
-    print("README.md block filled: p2")
+    for name, body in {"glance": glance(), "p2": p2_block()}.items():
+        pat = re.compile(rf"(<!-- BEGIN {name} -->\n).*?(<!-- END {name} -->)", re.S)
+        if not pat.search(text):
+            raise ValueError(f"block {name} missing in README.md")
+        text = pat.sub(lambda m: m.group(1) + body + "\n" + m.group(2), text)
+    README.write_text(text)
+    print("README.md blocks filled: glance, p2")
 
 
 if __name__ == "__main__":

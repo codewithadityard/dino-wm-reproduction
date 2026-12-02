@@ -2,12 +2,19 @@
 import re
 from pathlib import Path
 
-from scripts.make_readme import README, p2_block
+from scripts.make_readme import README, glance, p2_block
+
+
+def block(name):
+    return re.search(rf"<!-- BEGIN {name} -->\n(.*?)\n<!-- END {name} -->", README.read_text(), re.S).group(1)
 
 
 def test_p2_block_matches_results():
-    body = re.search(r"<!-- BEGIN p2 -->\n(.*?)\n<!-- END p2 -->", README.read_text(), re.S).group(1)
-    assert body == p2_block()
+    assert block("p2") == p2_block()
+
+
+def test_glance_matches_results():
+    assert block("glance") == glance()
 
 
 def test_local_links_resolve():
