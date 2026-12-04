@@ -81,3 +81,11 @@ def step_table(steps):
         lines.append(f"| {s} | {v['success_rate']:.2f} | {v['pred_obj']:.4f} | {v['real_obj']:.4f} | "
                      f"{v['real_obj_visual']:.4f} | {v['mean_state_dist']:.3f} |")
     return lines
+
+
+def steps_from_report(text):
+    """{step: values} from the per-step table of results/p2_cem_diagnosis.md (4 decimals; state distance 3), for
+    redrawing the plot without the raw logs."""
+    keys = ("success_rate", "pred_obj", "real_obj", "real_obj_visual", "mean_state_dist")
+    rows = [line.strip("|").split("|") for line in text.splitlines() if line.startswith("| ")]
+    return {int(r[0]): dict(zip(keys, map(float, r[1:]))) for r in rows if r[0].strip().isdigit() and len(r) == 6}

@@ -67,3 +67,11 @@ def test_paired_interval_matches_formula():
 
 def test_success_must_fall_for_supported():
     assert cd.verdict({"P": "down", "R": "up", "D": "up"}, 0.58, 0.58) == "INCONCLUSIVE"
+
+
+def test_steps_from_report_reads_the_table(tmp_path):
+    steps, _ = cd.read_logs(write_logs(tmp_path, -0.5, 0.5, 0.5))
+    parsed = cd.steps_from_report("\n".join(cd.step_table(steps)))
+    assert sorted(parsed) == list(range(1, 31))
+    assert parsed[30]["pred_obj"] == pytest.approx(steps[30]["pred_obj"], abs=1e-4)
+    assert parsed[9]["success_rate"] == steps[9]["success_rate"]

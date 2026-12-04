@@ -7,7 +7,10 @@ DINO-WM (ICML 2025) plans with a world model built on frozen DINOv2 features; I 
 <!-- BEGIN glance -->
 - **MPC-CEM:** 46/50 = 92% (CI 81.2–96.8) vs. paper 0.96: consistent; stopped after 4 MPC iterations by our time limit.
 - **Plain CEM:** 14/50 = 28% (CI 17.5–41.7) vs. paper 0.74: not reproduced; investigated in [results/p2_cem_investigation.md](results/p2_cem_investigation.md).
-- **CEM success vs. optimisation steps:** peaked at 0.58 (step 9) and fell to 0.28 (step 30). Observed: more optimisation lowered real success. One possible reading, a hypothesis we did not test: the planner exploits errors of the world model.
+- **CEM success vs. optimisation steps:** peaked at 0.58 (step 9) and fell to 0.28 (step 30). Observed: more optimisation lowered real success. One possible reading: the planner exploits errors of the world model (tested in the next bullet).
+- **Diagnosis** ([results/p2_cem_diagnosis.md](results/p2_cem_diagnosis.md)): from CEM step 9 to 30, the world model's predicted distance to goal fell (0.39 -> 0.10) while the real distance rose (0.34 -> 0.50) and success fell (58% -> 28%); 37/50 pairs show this. Consistent with the planner exploiting world-model errors (pre-registered test: SUPPORTED).
+
+  ![Predicted vs. real distance to goal, state distance and success over 30 CEM steps](results/p2_cem_diagnosis.png)
 - **Prediction error** (visual-feature MSE, [results/p2_r4.md](results/p2_r4.md)): 0.01547 at 1 model step and 0.05953 at 9 (45 simulator steps), vs. 0.3466 and 0.623 for a "nothing moves" baseline (about 22x lower at 1 step and 10x lower at 9 steps than the baseline).
 <!-- END glance -->
 
@@ -59,6 +62,7 @@ The 2.5 h is an estimate, not a measured epoch, because validation crashed after
 ## Limitations
 
 - Our own training was not reproduced, the decoder plots are missing, MPC-CEM was stopped by our time limit after 4 MPC iterations, plain CEM did not reproduce the paper's 0.74, and 50 start/goal pairs give wide CIs.
+- Hypothesis "the planner exploits world-model errors" (why plain CEM's success falls with more optimisation steps): tested with a pre-registered rule ([docs/cem_diagnosis_plan.md](docs/cem_diagnosis_plan.md)); result and verdict in [results/p2_cem_diagnosis.md](results/p2_cem_diagnosis.md) (branch `exp/cem-diagnosis`). It concerns the fall after step 9, not the gap to the paper's 0.74: success peaked below 0.74 before the fall. Not tested: the official planner keeps the predictor's dropout active during planning (no `model.eval()`), which may add to the model errors ([docs/deviations.md](docs/deviations.md)).
 
 ## Reproduce
 
@@ -71,6 +75,7 @@ All runs go through `notebooks/runner.ipynb` on Kaggle: it clones this repo at a
 | Training attempt (R2) | `python -m scripts.p2_run r2` |
 | Planning: MPC-CEM and plain CEM (R3) | `python -m scripts.p2_run r3` |
 | Prediction error vs. horizon (R4) | `python -m scripts.p2_run r4` |
+| CEM diagnosis: predicted vs. real objective per CEM step | `python -m scripts.p2_run cem_diag` (plot redrawn on the laptop: `python -m scripts.p2_run cem_diag_plot`) |
 
 On the laptop, `python -m scripts.make_readme` fills this README's generated block.
 

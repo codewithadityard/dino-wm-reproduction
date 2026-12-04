@@ -13,6 +13,7 @@
   python -m scripts.p2_run r4     open-loop prediction error vs. horizon, official checkpoint (<= 30 min)
   python -m scripts.p2_run cem_diag        plain CEM as in r3 cem, plus predicted and real objective at every step
   python -m scripts.p2_run cem_diag smoke  CPU check: tiny CEM with plan.py and with the launcher; logs must match
+  python -m scripts.p2_run cem_diag_plot   laptop: redraw the plot from results/p2_cem_diagnosis.md's table
 
 Needs the P2-R0 run output attached (wall_single.zip + the Wall checkpoint). Writes results/p2_r1.md.
 Training settings: the official checkpoint's saved hydra.yaml where it has the key, else the repo's train.yaml;
@@ -610,6 +611,16 @@ def plot_cem_diag(steps, path):
     plt.close(fig)
 
 
+def cem_diag_plot():
+    """Laptop: redraw results/p2_cem_diagnosis.png from the per-step table in results/p2_cem_diagnosis.md (the
+    Kaggle run drew it, but results/*.png was gitignored, so the runner did not save it)."""
+    from p2 import cem_diag as cd
+    steps = cd.steps_from_report(Path("results/p2_cem_diagnosis.md").read_text())
+    assert sorted(steps) == list(range(1, 31)), sorted(steps)
+    plot_cem_diag(steps, Path("results/p2_cem_diagnosis.png"))
+    print("wrote results/p2_cem_diagnosis.png")
+
+
 def write_cem_diag(r, install_min, extract_min):
     from p2 import cem_diag as cd
     steps, final = cd.read_logs(r["logs_json"]) if r["logs_json"] else ({}, {})
@@ -666,4 +677,4 @@ def write_cem_diag(r, install_min, extract_min):
 
 
 if __name__ == "__main__":
-    {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "cem_diag": cem_diag}[sys.argv[1]](*sys.argv[2:])
+    {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "cem_diag": cem_diag, "cem_diag_plot": cem_diag_plot}[sys.argv[1]](*sys.argv[2:])
