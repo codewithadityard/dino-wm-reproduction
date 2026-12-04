@@ -562,15 +562,19 @@ def cem_diag_smoke(base, launcher, log_dir):
     (off_r, off), (our_r, ours) = runs["official"], runs["launcher"]
     same = len(off) == len(ours) == 4 and all(all(b.get(k) == v for k, v in a.items()) for a, b in zip(off, ours))
     new_keys = len(ours) == 4 and all(any(k.endswith("/pred_obj_per_pair") for k in e) for e in ours)
+    log = read_log(log_dir / "plan_smoke_launcher.log")
+    patched = "[cem_diag] evaluator patched: True" in log and log.count("[cem_diag] patched metrics in use") == 4
     checks = [("both runs exit 0", off_r["exit"] == 0 and our_r["exit"] == 0,
                f"official exit {off_r['exit']} ({off_r['minutes']} min), launcher exit {our_r['exit']} "
                f"({our_r['minutes']} min)"),
               ("every official log value identical (3 steps + final)", same, f"{len(off)} and {len(ours)} entries"),
-              ("launcher entries have the new keys", new_keys, ", ".join(k for k in (ours or [{}])[0] if "obj" in k))]
+              ("launcher entries have the new keys", new_keys, ", ".join(k for k in (ours or [{}])[0] if "obj" in k)),
+              ("plan.py used the patched evaluator (startup line + 4 calls in the launcher log)", patched,
+               f"{log.count('[cem_diag] patched metrics in use')} calls")]
     L = ["# CEM diagnosis: CPU smoke test (not a result)", "", "| Check | Result | Detail |", "|---|---|---|",
          *[f"| {n} | {'PASS' if ok else '**FAIL**'} | {d} |" for n, ok, d in checks], "",
          "Launcher's final entry:", "```json", json.dumps(ours[-1] if ours else {}, indent=1)[:2500], "```"]
-    if not (same and new_keys):
+    if not all(ok for _, ok, _ in checks):
         L += ["", "Official tail:", "```", off_r["tail"][-1200:], "```", "Launcher tail:", "```",
               our_r["tail"][-1200:], "```"]
     (P2_OUT / "cem_diag_smoke.md").write_text("\n".join(L) + "\n")

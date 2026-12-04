@@ -13,13 +13,13 @@ afterwards: plan.py never calls model.eval(), so dropout draws random numbers du
 must not shift them.
 """
 import os
+import runpy
 import sys
 
 sys.path.insert(0, os.getcwd())  # the official repo
 
 import torch  # noqa: E402
 
-import plan  # noqa: E402  (official plan.py; importing it does not run it)
 from planning.evaluator import PlanEvaluator  # noqa: E402
 from planning.objectives import create_objective_fn  # noqa: E402
 from utils import move_to_device  # noqa: E402
@@ -41,10 +41,16 @@ def metrics_with_objectives(self, e_state, e_obs, i_z_obs):
             logs[f"{name}_obj"], logs[f"{name}_obj_visual"] = total.mean().item(), visual.mean().item()
             logs[f"{name}_obj_per_pair"] = total.tolist()
     logs["state_dist_per_pair"] = [float(d) for d in self.env.eval_state(self.state_g, e_state)["state_dist"]]
+    print(f"[cem_diag] patched metrics in use: pred_obj {logs['pred_obj']:.4f}, real_obj {logs['real_obj']:.4f}",
+          flush=True)
     return logs, successes
 
 
 PlanEvaluator._compute_rollout_metrics = metrics_with_objectives
 
 if __name__ == "__main__":
-    plan.main()
+    # The patch is applied above, before plan.py runs; plan.py's `from planning.evaluator import PlanEvaluator`
+    # then gets this same, patched class. run_path runs it as `python plan.py`, so Hydra finds conf/ next to it
+    # (importing plan and calling plan.main() made Hydra look for a Python package "conf": smoke test v1).
+    print("[cem_diag] evaluator patched:", PlanEvaluator._compute_rollout_metrics is metrics_with_objectives, flush=True)
+    runpy.run_path("plan.py", run_name="__main__")
