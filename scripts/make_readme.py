@@ -11,6 +11,8 @@ README = Path("README.md")
 P2 = Path("results/p2_r3.md")
 R4 = Path("results/p2_r4.md")
 INVESTIGATION = Path("results/p2_cem_investigation.md")
+DIAGNOSIS = Path("results/p2_cem_diagnosis.md")  # branch exp/cem-diagnosis
+DIAGNOSIS_PLOT = Path("results/p2_cem_diagnosis.png")
 
 
 def section(text, title):
@@ -39,6 +41,23 @@ def planner_text(p):
     return f"{k}/{n} = {rate:g}% (CI {lo:g}–{hi:g}) vs. paper {paper:g}", lo <= 100 * paper <= hi
 
 
+def diagnosis_bullet():
+    """Bullet + plot from results/p2_cem_diagnosis.md: steps 9 -> 30 of P (predicted), R (real), success."""
+    text = DIAGNOSIS.read_text()
+    verdict = re.search(r"^\*\*(SUPPORTED|NOT SUPPORTED|INCONCLUSIVE)\*\*", text, re.M).group(1)
+    row = lambda name: [float(x) for x in re.search(rf"^\| {name} \| ([\d.]+) \| ([\d.]+) \|", text, re.M).groups()]
+    (p9, p30), (r9, r30), (s9, s30) = row("P: predicted objective"), row("R: real embedding distance"), row("Success rate")
+    pairs, n = re.search(r"(\d+) of (\d+) pairs had P fall while R rose", text).groups()
+    reading = {"SUPPORTED": "Consistent with the planner exploiting world-model errors",
+               "NOT SUPPORTED": "Not consistent with the planner exploiting world-model errors",
+               "INCONCLUSIVE": "Neither supports nor rules out the planner exploiting world-model errors"}[verdict]
+    return (f"- **Diagnosis** ([{DIAGNOSIS}]({DIAGNOSIS})): from CEM step 9 to 30, the world model's predicted "
+            f"distance to goal fell ({p9:.2f} -> {p30:.2f}) while the real distance rose ({r9:.2f} -> {r30:.2f}) "
+            f"and success fell ({100 * s9:.0f}% -> {100 * s30:.0f}%); {pairs}/{n} pairs show this. {reading} "
+            f"(pre-registered test: {verdict}).\n\n"
+            f"  ![Predicted vs. real distance to goal, state distance and success over 30 CEM steps]({DIAGNOSIS_PLOT})")
+
+
 def glance():
     """Bullets for the top of the README, each number read from a results file."""
     results = section(P2.read_text(), "Results")
@@ -55,8 +74,9 @@ def glance():
         f"- **Plain CEM:** {cem}: {'consistent' if cem_in else 'not reproduced'}; investigated in "
         f"[{INVESTIGATION}]({INVESTIGATION}).",
         f"- **CEM success vs. optimisation steps:** peaked at {peak} (step {peak_step}) and fell to {last} "
-        f"(step {last_step}). Observed: more optimisation lowered real success. One possible reading, a hypothesis "
-        "we did not test: the planner exploits errors of the world model.",
+        f"(step {last_step}). Observed: more optimisation lowered real success. One possible reading: the planner "
+        "exploits errors of the world model (tested in the next bullet).",
+        diagnosis_bullet(),
         f"- **Prediction error** (visual-feature MSE, [{R4}]({R4})): {m1} at {h1} model step and {m9} at {h9} "
         f"({s9} simulator steps), vs. {b1} and {b9} for a \"nothing moves\" baseline (about "
         f"{float(b1) / float(m1):.0f}x lower at {h1} step and {float(b9) / float(m9):.0f}x lower at {h9} steps "

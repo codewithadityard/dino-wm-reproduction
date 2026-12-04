@@ -9,3 +9,4 @@ kaggle.json
 access_token
 .kaggle/
 !results/flow_toy.png
+!results/p2_cem_diagnosis.png
