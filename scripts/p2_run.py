@@ -11,6 +11,8 @@
   python -m scripts.p2_run r3     official checkpoint, MPC-CEM (GPU 0) and plain CEM (GPU 1), decoder off
   python -m scripts.p2_run r3 cem plain CEM only (planned; not run due to this week's GPU budget)
   python -m scripts.p2_run r4     open-loop prediction error vs. horizon, official checkpoint (<= 30 min)
+  python -m scripts.p2_run cem_diag        plain CEM as in r3 cem, plus predicted and real objective at every step
+  python -m scripts.p2_run cem_diag smoke  CPU check: tiny CEM with plan.py and with the launcher; logs must match
 
 Needs the P2-R0 run output attached (wall_single.zip + the Wall checkpoint). Writes results/p2_r1.md.
 Training settings: the official checkpoint's saved hydra.yaml where it has the key, else the repo's train.yaml;
@@ -154,10 +156,11 @@ print('dtype', dt, 'integer-valued', ok, 'min', lo, 'max', hi)
     return (p.stdout + p.stderr).strip()[-500:]
 
 
-def plan_start(model_name, ckpt_base, log_dir, tag, gpu=None, extra=()):
+def plan_start(model_name, ckpt_base, log_dir, tag, gpu=None, extra=(), script="plan.py"):
     """Official planner (plan_wall.yaml: MPC-CEM, 50 evals, seed 99), started in the background. Its Hydra run dir
-    is set to plan_outputs/<tag> (output location only) so that two plannings can run at once."""
-    cmd = [str(PY), "plan.py", "--config-name", "plan_wall.yaml", f"model_name={model_name}",
+    is set to plan_outputs/<tag> (output location only) so that two plannings can run at once. `script` may be our
+    logging launcher, which runs plan.py's main (scripts/p2_cem_diag_plan.py)."""
+    cmd = [str(PY), script, "--config-name", "plan_wall.yaml", f"model_name={model_name}",
            f"ckpt_base_path={ckpt_base}", f"hydra.run.dir=plan_outputs/{tag}", *extra]
     print("$", " ".join(cmd), flush=True)
     return start_logged(cmd, log_dir / f"plan_{tag}.log", gpu), log_dir / f"plan_{tag}.log", tag
@@ -510,5 +513,153 @@ def r4():
     sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
 
 
+
+# ---------------------------------------------------------------- CEM diagnosis (branch exp/cem-diagnosis)
+DROPOUT_NOTE = ("Observation (not tested): the official plan.py never calls `model.eval()`, so the predictor's "
+                "dropout (`predictor.emb_dropout=0.1` in the checkpoint config) is active during planning and the "
+                "model's predictions are stochastic. We keep it (protocol fidelity). It is a possible contributing "
+                "factor to the gap between predicted and real outcomes; this run does not test it.")
+
+
+def cem_overrides(**change):
+    """The earlier run's plain-CEM overrides (PLANNERS["cem"]), with some planner values changed (smoke test)."""
+    out = []
+    for o in PLANNERS["cem"][3]:
+        key = o.split("=")[0]
+        name = key.split(".")[-1]
+        out.append(f"{key}={change[name]}" if name in change else o)
+    return out
+
+
+def cem_diag(mode="gpu"):
+    """Plain CEM exactly as `r3 cem` (official checkpoint, decoder off, seed 99, 50 pairs), run through
+    scripts/p2_cem_diag_plan.py, which adds the predicted and real objective to every step's log
+    (docs/cem_diagnosis_plan.md). `smoke`: tiny CPU check that the launcher changes no plan or outcome."""
+    import yaml
+    log_dir = P2_OUT / "cem_diag_logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_base, install_min, extract_min = setup()
+    base = official_ckpt_without_decoder(ckpt_base)
+    objective = yaml.safe_load((REPO / "conf" / "plan_wall.yaml").read_text())["objective"]
+    assert objective["alpha"] == 1 and objective["mode"] == "last", objective  # the launcher's ALPHA = 1
+    launcher = str(Path("scripts/p2_cem_diag_plan.py").resolve())
+    if mode == "smoke":
+        cem_diag_smoke(base, launcher, log_dir)
+    r = plan_wait(plan_start("wall_single", base, log_dir, "cem_diag", gpu=0, extra=PLANNERS["cem"][3],
+                             script=launcher), 300)
+    write_cem_diag(r, install_min, extract_min)
+
+
+def cem_diag_smoke(base, launcher, log_dir):
+    """2 pairs, 8 samples, top 4, 3 steps, once with plan.py and once with the launcher. Every entry the official
+    code logs must be identical (same plans, same outcomes), and the launcher's entries must carry the new keys."""
+    extra = [*cem_overrides(num_samples=8, topk=4, opt_steps=3), "n_evals=2"]
+    runs = {}
+    for name, script in (("official", "plan.py"), ("launcher", launcher)):
+        r = plan_wait(plan_start("wall_single", base, log_dir, f"smoke_{name}", extra=extra, script=script), 60)
+        lines = Path(r["logs_json"]).read_text().splitlines() if r["logs_json"] else []
+        runs[name] = (r, [json.loads(l) for l in lines])
+    (off_r, off), (our_r, ours) = runs["official"], runs["launcher"]
+    same = len(off) == len(ours) == 4 and all(all(b.get(k) == v for k, v in a.items()) for a, b in zip(off, ours))
+    new_keys = len(ours) == 4 and all(any(k.endswith("/pred_obj_per_pair") for k in e) for e in ours)
+    checks = [("both runs exit 0", off_r["exit"] == 0 and our_r["exit"] == 0,
+               f"official exit {off_r['exit']} ({off_r['minutes']} min), launcher exit {our_r['exit']} "
+               f"({our_r['minutes']} min)"),
+              ("every official log value identical (3 steps + final)", same, f"{len(off)} and {len(ours)} entries"),
+              ("launcher entries have the new keys", new_keys, ", ".join(k for k in (ours or [{}])[0] if "obj" in k))]
+    L = ["# CEM diagnosis: CPU smoke test (not a result)", "", "| Check | Result | Detail |", "|---|---|---|",
+         *[f"| {n} | {'PASS' if ok else '**FAIL**'} | {d} |" for n, ok, d in checks], "",
+         "Launcher's final entry:", "```json", json.dumps(ours[-1] if ours else {}, indent=1)[:2500], "```"]
+    if not (same and new_keys):
+        L += ["", "Official tail:", "```", off_r["tail"][-1200:], "```", "Launcher tail:", "```",
+              our_r["tail"][-1200:], "```"]
+    (P2_OUT / "cem_diag_smoke.md").write_text("\n".join(L) + "\n")
+    print("\n".join(L), flush=True)
+    sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
+
+
+def plot_cem_diag(steps, path):
+    """One figure, three panels over CEM steps 1-30 (one y-scale each): P and R, real state distance, success."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    x = sorted(steps)
+    col = lambda k: [steps[s][k] for s in x]
+    fig, ax = plt.subplots(3, 1, sharex=True, figsize=(7, 8))
+    ax[0].plot(x, col("pred_obj"), color="#257de0", lw=2, label="P: predicted by the world model")
+    ax[0].plot(x, col("real_obj"), color="#f47230", lw=2, ls="--", label="R: real (encoded simulator frame)")
+    ax[0].set_ylabel("objective to goal\n(embedding MSE)")
+    ax[0].legend(frameon=False)
+    ax[1].plot(x, col("mean_state_dist"), color="#257de0", lw=2)
+    ax[1].set_ylabel("real state distance")
+    ax[2].plot(x, col("success_rate"), color="#257de0", lw=2)
+    ax[2].set_ylabel("success rate")
+    ax[2].set_ylim(0, 1)
+    ax[2].set_xlabel("CEM optimisation step (plan executed after this step)")
+    for a in ax:
+        a.axvline(9, color="#9c9c9c", lw=1, ls=":")
+        a.grid(axis="y", color="#e5e5e5", lw=0.8)
+        a.spines[["top", "right"]].set_visible(False)
+    ax[0].set_title("Plain CEM, 50 pairs (mean); dotted line: step 9", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def write_cem_diag(r, install_min, extract_min):
+    from p2 import cem_diag as cd
+    steps, final = cd.read_logs(r["logs_json"]) if r["logs_json"] else ({}, {})
+    match = cd.success_check(steps)
+    ran = r["exit"] == 0 and sorted(steps) == list(range(1, 31)) and bool(final)
+    matched = all(ok for *_, ok in match)
+    checks = [("planning finished: 30 step entries and a final entry", ran,
+               f"exit {r['exit']}, {r['minutes']} min, {len(steps)} steps"),
+              ("stop rule: success at steps 1-10 and 30 equals the earlier run", matched,
+               ", ".join(f"step {s}: expected {e}, got {g}" for s, e, g, ok in match if not ok) or "all 11 equal")]
+    L = ["# P2: CEM diagnosis: does plain CEM exploit world-model errors? (Kaggle T4)", "",
+         "Generated by `python -m scripts.p2_run cem_diag` (plan: docs/cem_diagnosis_plan.md). Every number is "
+         "measured in this run.", "",
+         f"- Same protocol as `vla-p2-r3cem`: repo gaoyuezhou/dino_wm @ `{COMMIT}`, official Wall checkpoint "
+         "(epoch 65), decoder off, plan_wall.yaml + conf/planner/cem.yaml (300 samples, top 30, horizon 5, "
+         "30 steps), seed 99, the same 50 pairs",
+         "- Logging only: scripts/p2_cem_diag_plan.py runs plan.py's main and adds P and R to every evaluation "
+         "(extra encoder passes inside `torch.random.fork_rng`)",
+         "- P: CEM's objective (visual + proprio embedding MSE, alpha 1, last frame) between the model's predicted "
+         "final latent of the plan and the goal latent. R: the same between the encoded real final observation and "
+         "the goal latent. D: official state distance. Success: final distance < 4.5",
+         f"- Setup {install_min:.1f} min, data extraction {extract_min:.1f} min, planning {r['minutes']} min", "",
+         f"- {DROPOUT_NOTE}", "",
+         "## Checks", "", "| Check | Result | Detail |", "|---|---|---|",
+         *[f"| {n} | {'PASS' if ok else '**FAIL**'} | {d} |" for n, ok, d in checks]]
+    if final:
+        L += ["", f"Final `mean_state_dist`: {final.get('mean_state_dist')} (earlier run: "
+                  f"{cd.EARLIER_FINAL_STATE_DIST}; information only, not a stop rule)."]
+    if ran and matched:
+        res = cd.analyse(steps)
+        plot_cem_diag(steps, Path("results/p2_cem_diagnosis.png"))
+        L += ["", "## Verdict", "", f"**{res['verdict']}** (rule fixed before the run: docs/cem_diagnosis_plan.md, "
+              "section 4)", "", f"Change from step {cd.STEP_A} to step {cd.STEP_B}, mean over the 50 pairs, "
+              "95 % paired t-interval:", "", "| Quantity | Step 9 | Step 30 | Change | 95 % interval | Direction |",
+              "|---|---|---|---|---|---|"]
+        names = {"P": ("P: predicted objective", "pred_obj"), "R": ("R: real embedding distance", "real_obj"),
+                 "D": ("D: real state distance", "mean_state_dist")}
+        for q, (name, key) in names.items():
+            m, lo, hi = res["changes"][q]
+            L.append(f"| {name} | {steps[9][key]:.4f} | {steps[30][key]:.4f} | {m:+.4f} | {lo:+.4f} to {hi:+.4f} | "
+                     f"{res['dirs'][q]} |")
+        L += [f"| Success rate | {steps[9]['success_rate']:.2f} | {steps[30]['success_rate']:.2f} | "
+              f"{steps[30]['success_rate'] - steps[9]['success_rate']:+.2f} | – | – |", "",
+              f"Descriptive (not part of the rule): {res['p_fell_r_rose']} of 50 pairs had P fall while R rose "
+              "from step 9 to step 30.", "", "## Per step (means over the 50 pairs)", "",
+              "![P vs. R, state distance and success over the 30 steps](p2_cem_diagnosis.png)", "",
+              *cd.step_table(steps)]
+    else:
+        L += ["", "**Stopped: no verdict.** A check failed (see above).", "", "```", r["tail"][-2000:], "```"]
+    Path("results").mkdir(exist_ok=True)
+    Path("results/p2_cem_diagnosis.md").write_text("\n".join(L) + "\n")
+    print("\n".join(L), flush=True)
+    sys.exit(0 if ran and matched else 1)
+
+
 if __name__ == "__main__":
-    {"r1": r1, "r2": r2, "r3": r3, "r4": r4}[sys.argv[1]](*sys.argv[2:])
+    {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "cem_diag": cem_diag}[sys.argv[1]](*sys.argv[2:])

@@ -31,8 +31,8 @@ def head_commit():
 def push(a):
     commit = a.commit or head_commit()
     pushed = subprocess.run(["git", "branch", "-r", "--contains", commit], capture_output=True, text=True).stdout
-    if "origin/main" not in pushed:
-        sys.exit(f"commit {commit[:12]} is not on origin/main yet: push first")
+    if "origin/" not in pushed:  # any pushed branch: the runner's full clone has them all (exp/cem-diagnosis)
+        sys.exit(f"commit {commit[:12]} is not on any pushed branch yet: push first")
     folder = WORK / a.tag
     folder.mkdir(parents=True, exist_ok=True)
     run = {"commit": commit, "module": a.module, "args": shlex.split(a.args), "install": not a.no_install,
